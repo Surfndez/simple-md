@@ -376,6 +376,14 @@ final class AppModel: ObservableObject {
         isSearchPresented = true
     }
 
+    func refreshExplorer() {
+        loadRoots()
+        guard filesRootNode != nil else { return }
+        let refreshTarget = selectedExplorerURL.flatMap(directoryURL(for:)) ?? filesRootNode?.url
+        guard let refreshTarget else { return }
+        refreshDirectory(at: refreshTarget)
+    }
+
     func createMarkdownFileFromSelection() {
         guard let directory = selectedDirectoryForCreate else { return }
         createMarkdownFile(inDirectoryURL: directory)

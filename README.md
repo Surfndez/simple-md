@@ -8,10 +8,16 @@ Native SwiftUI macOS Markdown viewer/editor with:
 - Top search bar for quick-open and remote Markdown URL ingest
 - Autosave for local files
 - Export to HTML and PDF
-- System/Light/Dark appearance plus `Default` / `Calm` adaptive palette
-- Sidebar with Favorites / Locations / Files sections and folder pinning
-- Finder-style clickable breadcrumb path bar for folder jumping
-- Native Settings window and Explorer command menu shortcuts
+- System/Light/Dark appearance plus 10 adaptive palettes:
+  `Default`, `Calm`, `VS Code Classic`, `GitHub`, `One`, `Solarized`, `Nord`,
+  `Dracula`, `Monokai`, `Catppuccin`
+- Sidebar sections for Favorites / Locations / Files
+- Favorite folders and favorite files for quick access
+- Finder-style breadcrumb path bar at the bottom of the sidebar for fast folder jumps
+- Native Settings window with Explorer favorites management
+- Explorer command menu shortcuts (Quick Open, Reveal in Finder, Copy Path, Favorite toggles)
+- Help menu with keyboard shortcuts, markdown reference, README open, and markdown guide link
+- Preview links open in the default browser
 
 ## Run
 
@@ -24,3 +30,22 @@ swift run
 ```bash
 swift test
 ```
+
+## Export .app
+
+```bash
+chmod +x scripts/export-app.sh
+./scripts/export-app.sh
+```
+
+Outputs:
+
+- `Build/SimpleMD.app`
+- `Assets/AppIcon.icns` (generated from `Assets/AppIcon.svg`)
+
+## Release Notes (v1 pre-GitHub polish)
+
+- Added VS Code-inspired theme pack across app chrome and markdown preview/export.
+- Added favorite file workflow alongside folder favorites.
+- Added Help menu utilities for discoverability.
+- Refined sidebar information architecture by moving the path bar to the bottom.

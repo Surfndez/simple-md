@@ -119,30 +119,48 @@ private struct ExplorerPathBar: View {
     let tokens: ThemeTokens
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(model.breadcrumbItems.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if item.isDirectory {
-                        Button {
-                            model.navigateToBreadcrumb(item)
-                        } label: {
-                            breadcrumbLabel(item: item)
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(model.breadcrumbItems.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                    } else {
-                        breadcrumbLabel(item: item)
-                            .opacity(0.9)
+
+                        if item.isDirectory {
+                            Button {
+                                model.navigateToBreadcrumb(item)
+                            } label: {
+                                breadcrumbLabel(item: item)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            breadcrumbLabel(item: item)
+                                .opacity(0.9)
+                        }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+
+            Button {
+                model.refreshExplorer()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tokens.editorText.opacity(0.85))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(tokens.panelBackground.opacity(0.72))
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("Refresh file list")
         }
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
