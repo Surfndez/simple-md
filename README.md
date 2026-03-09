@@ -42,6 +42,7 @@ chmod +x scripts/export-app.sh
 Outputs:
 
 - `Build/SimpleMD.app`
+- `Build/SimpleMD-macOS.zip`
 - `Assets/AppIcon.icns` (generated from `Assets/AppIcon.svg`)
 
 ## Release Notes (v1 pre-GitHub polish)

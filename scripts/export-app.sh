@@ -10,6 +10,7 @@ ICON_SOURCE_PNG="$BUILD_DIR/AppIcon-1024.png"
 
 APP_NAME="SimpleMD"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
+ZIP_BUNDLE="$BUILD_DIR/${APP_NAME}-macOS.zip"
 EXECUTABLE_NAME="simple-md"
 RELEASE_BINARY="$ROOT_DIR/.build/release/$EXECUTABLE_NAME"
 RELEASE_DIR="$(cd "$(dirname "$RELEASE_BINARY")" && pwd -P)"
@@ -91,4 +92,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 PLIST
 
 plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
+
+echo "Creating GitHub release archive..."
+rm -f "$ZIP_BUNDLE"
+ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ZIP_BUNDLE"
+
 echo "Done: $APP_BUNDLE"
+echo "Archive: $ZIP_BUNDLE"
