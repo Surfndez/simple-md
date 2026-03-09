@@ -59,14 +59,27 @@ struct FileSystemService {
 
     func readText(at url: URL) throws -> String {
         let data = try Data(contentsOf: url)
-        if let utf8 = String(data: data, encoding: .utf8) {
+        if let utf8 = String(data: data, encoding: .utf8), isProbablyTextString(utf8) {
             return utf8
         }
-        if let utf16 = String(data: data, encoding: .utf16) {
+        if let utf16 = String(data: data, encoding: .utf16), isProbablyTextString(utf16) {
             return utf16
         }
-        if let latin = String(data: data, encoding: .isoLatin1) {
+        if let utf16LittleEndian = String(data: data, encoding: .utf16LittleEndian),
+           isProbablyTextString(utf16LittleEndian) {
+            return utf16LittleEndian
+        }
+        if let utf16BigEndian = String(data: data, encoding: .utf16BigEndian),
+           isProbablyTextString(utf16BigEndian) {
+            return utf16BigEndian
+        }
+        if isProbablyTextData(data),
+           let latin = String(data: data, encoding: .isoLatin1),
+           isProbablyTextString(latin) {
             return latin
+        }
+        if !isProbablyTextData(data) {
+            throw NSError(domain: "FileSystemService", code: 5, userInfo: [NSLocalizedDescriptionKey: "\(url.lastPathComponent) does not look like a text file."])
         }
         throw NSError(domain: "FileSystemService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsupported text encoding for \(url.lastPathComponent)."])
     }
@@ -80,12 +93,11 @@ struct FileSystemService {
         guard !fileManager.fileExists(atPath: url.path) else {
             throw NSError(domain: "FileSystemService", code: 2, userInfo: [NSLocalizedDescriptionKey: "A file already exists with that name."])
         }
-        let normalizedURL = url.pathExtension.isEmpty ? url.appendingPathExtension("md") : url
-        let created = fileManager.createFile(atPath: normalizedURL.path, contents: Data(), attributes: nil)
+        let created = fileManager.createFile(atPath: url.path, contents: Data(), attributes: nil)
         guard created else {
-            throw NSError(domain: "FileSystemService", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not create \(normalizedURL.lastPathComponent)."])
+            throw NSError(domain: "FileSystemService", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not create \(url.lastPathComponent)."])
         }
-        return normalizedURL
+        return url
     }
 
     func createFolder(named name: String, in directory: URL) throws -> URL {
@@ -105,5 +117,43 @@ struct FileSystemService {
 
     func delete(itemAt url: URL) throws {
         try fileManager.removeItem(at: url)
+    }
+
+    private func isProbablyTextData(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
+
+        var suspiciousByteCount = 0
+        let sample = data.prefix(8_192)
+        for byte in sample {
+            switch byte {
+            case 0x09, 0x0A, 0x0D:
+                continue
+            case 0x20...0x7E, 0x80...0xFF:
+                continue
+            default:
+                suspiciousByteCount += 1
+            }
+        }
+
+        return Double(suspiciousByteCount) / Double(sample.count) < 0.05
+    }
+
+    private func isProbablyTextString(_ string: String) -> Bool {
+        guard !string.isEmpty else { return true }
+
+        let suspiciousScalarCount = string.unicodeScalars.reduce(into: 0) { count, scalar in
+            switch scalar.value {
+            case 0x09, 0x0A, 0x0D:
+                break
+            case 0xFFFD:
+                count += 1
+            default:
+                if CharacterSet.controlCharacters.contains(scalar) {
+                    count += 1
+                }
+            }
+        }
+
+        return Double(suspiciousScalarCount) / Double(string.unicodeScalars.count) < 0.05
     }
 }

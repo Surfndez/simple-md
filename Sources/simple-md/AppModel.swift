@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     @Published var filesRootNode: FileTreeNode?
     @Published var openDocuments: [DocumentSession] = []
     @Published var activeDocumentID: UUID?
+    @Published var customWorkspaceName: String?
     @Published var commandText: String = ""
     @Published var isSearchPresented: Bool = false
     @Published var searchResults: [QuickOpenResult] = []
@@ -33,20 +34,30 @@ final class AppModel: ObservableObject {
     }
 
     private let fileSystemService = FileSystemService()
+    private let documentKindService = DocumentKindService()
     private let markdownRenderer = MarkdownRenderService()
     private let urlIngestService = URLIngestService()
     private let quickOpenService = QuickOpenService()
     private let exportService = ExportService()
 
     private var autosaveTasks: [UUID: Task<Void, Never>] = [:]
+    private var previewTasks: [UUID: Task<Void, Never>] = [:]
     private var searchTask: Task<Void, Never>?
+    private var defaultsTask: Task<Void, Never>?
+    private var observedSystemDarkMode: Bool?
 
     private static let themeDefaultsKey = "simplemd.theme"
     private static let paletteDefaultsKey = "simplemd.palette"
     private static let favoritesDefaultsKey = "simplemd.favorites"
     private static let favoriteFilesDefaultsKey = "simplemd.favoriteFiles"
+    private static var nextWorkspaceNumber = 1
+
+    private let workspaceNumber: Int
 
     init() {
+        workspaceNumber = Self.nextWorkspaceNumber
+        Self.nextWorkspaceNumber += 1
+
         if let rawValue = UserDefaults.standard.string(forKey: Self.themeDefaultsKey),
            let savedTheme = AppTheme(rawValue: rawValue) {
             theme = savedTheme
@@ -60,16 +71,111 @@ final class AppModel: ObservableObject {
         } else {
             palette = .default
         }
+        observedSystemDarkMode = theme == .system ? effectiveDarkMode : nil
 
         loadFavorites()
         loadRoots()
         if let firstRoot = rootNodes.first {
             setExplorerRoot(firstRoot.url)
         }
+        defaultsTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(
+                named: UserDefaults.didChangeNotification,
+                object: nil
+            ) {
+                guard let self else { return }
+                await MainActor.run {
+                    self.reloadPersistedPreferences()
+                }
+            }
+        }
+    }
+
+    deinit {
+        defaultsTask?.cancel()
     }
 
     var activeDocument: DocumentSession? {
         openDocuments.first(where: { $0.id == activeDocumentID })
+    }
+
+    var workspaceDisplayName: String {
+        let trimmed = customWorkspaceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return "Workspace \(workspaceNumber)"
+    }
+
+    var canCloseActiveDocument: Bool {
+        activeDocument != nil
+    }
+
+    var canSaveActiveDocument: Bool {
+        activeDocument != nil
+    }
+
+    var canSetPreviewLayoutOnActiveDocument: Bool {
+        activeDocument?.supportsMarkdownPreview == true
+    }
+
+    var canExportActiveDocument: Bool {
+        activeDocument?.supportsMarkdownPreview == true
+    }
+
+    var keyboardShortcutHelpLines: [String] {
+        [
+            "Command+P  Quick Open",
+            "Command+N  New File",
+            "Command+Option+N  New Scratch Document",
+            "Command+Shift+N  New Folder",
+            "Command+S  Save Current Document",
+            "Command+Shift+S  Save Current Document As",
+            "Command+W  Close Current Tab",
+            "Command+R  Refresh Explorer",
+            "Command+1  Edit Mode",
+            "Command+2  Preview Mode (Markdown)",
+            "Command+3  Split Mode (Markdown)",
+            "Command+Option+F  Toggle Folder Favorite",
+            "Command+Option+Shift+F  Toggle File Favorite",
+            "Command+Shift+R  Reveal in Finder",
+            "Command+Shift+C  Copy Path",
+            "",
+            "Local files autosave after edits.",
+            "Command+S is still useful for scratch or remote documents."
+        ]
+    }
+
+    var gettingStartedHelpLines: [String] {
+        [
+            "Simple MD is a lightweight text and code editor with Markdown preview.",
+            "",
+            "Use Command+P to quickly open files by name or path.",
+            "Browse folders from the sidebar and use favorites for common roots.",
+            "Local files autosave after edits.",
+            "Scratch and remote documents need Save or Save As to write to disk.",
+            "Markdown files support Edit, Preview, and Split modes plus HTML/PDF export.",
+            "Code and plain-text files stay in the editor with the active theme applied."
+        ]
+    }
+
+    var markdownQuickReferenceLines: [String] {
+        [
+            "# Heading 1",
+            "## Heading 2",
+            "",
+            "- Bullet item",
+            "1. Numbered item",
+            "",
+            "**bold**  *italic*  `code`",
+            "[Link](https://example.com)",
+            "![Image](https://example.com/image.png)",
+            "",
+            "> Blockquote",
+            "```swift",
+            "print(\"hello\")",
+            "```"
+        ]
     }
 
     var effectiveDarkMode: Bool {
@@ -79,8 +185,11 @@ final class AppModel: ObservableObject {
         case .light:
             return false
         case .system:
-            let match = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-            return match == .darkAqua
+            if let observedSystemDarkMode {
+                return observedSystemDarkMode
+            }
+            let appearance = NSApp?.effectiveAppearance ?? NSApplication.shared.effectiveAppearance
+            return appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         }
     }
 
@@ -174,7 +283,10 @@ final class AppModel: ObservableObject {
         defer { node.isLoadingChildren = false }
 
         do {
-            let children = try fileSystemService.children(of: node.url)
+            let url = node.url
+            let children = try await Task.detached(priority: .userInitiated) {
+                try FileSystemService().children(of: url)
+            }.value
             node.children = children.map { entry in
                 FileTreeNode(url: entry.url, isDirectory: entry.isDirectory, name: entry.displayName)
             }
@@ -202,10 +314,14 @@ final class AppModel: ObservableObject {
 
         do {
             let text = try fileSystemService.readText(at: url)
+            let kind = documentKindService.classify(url: url)
             let document = DocumentSession(
                 fileURL: url,
                 displayName: url.lastPathComponent,
                 text: text,
+                previewHTML: initialPreviewHTML(for: text, kind: kind),
+                kind: kind,
+                layoutMode: defaultLayoutMode(for: kind),
                 source: .local
             )
             openDocuments.append(document)
@@ -217,10 +333,14 @@ final class AppModel: ObservableObject {
 
     func newScratchDocument() {
         let number = openDocuments.filter { $0.isScratch }.count + 1
+        let kind: DocumentKind = .plainText
         let document = DocumentSession(
             fileURL: nil,
             displayName: "Untitled \(number)",
             text: "",
+            previewHTML: "",
+            kind: kind,
+            layoutMode: defaultLayoutMode(for: kind),
             source: .scratch
         )
         openDocuments.append(document)
@@ -228,8 +348,8 @@ final class AppModel: ObservableObject {
     }
 
     func close(document: DocumentSession) {
-        autosaveTasks[document.id]?.cancel()
-        autosaveTasks[document.id] = nil
+        cancelAutosave(for: document)
+        cancelPreviewRefresh(for: document)
         openDocuments.removeAll { $0.id == document.id }
 
         if activeDocumentID == document.id {
@@ -237,14 +357,27 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func closeActiveDocumentOrWindow() {
+        if let activeDocument {
+            close(document: activeDocument)
+            return
+        }
+        NSApp.keyWindow?.performClose(nil)
+    }
+
     func documentTextDidChange(_ document: DocumentSession) {
         document.isDirty = true
-        guard case .local = document.source, let url = document.fileURL else { return }
+        if document.supportsMarkdownPreview {
+            schedulePreviewRefresh(for: document)
+        }
 
-        autosaveTasks[document.id]?.cancel()
+        guard case .local = document.source else { return }
+
+        cancelAutosave(for: document)
         autosaveTasks[document.id] = Task { [weak self, weak document] in
             try? await Task.sleep(for: .milliseconds(500))
             guard let self, let document, !Task.isCancelled else { return }
+            guard case .local = document.source, let url = document.fileURL else { return }
             do {
                 try self.fileSystemService.writeText(document.text, to: url)
                 document.isDirty = false
@@ -256,7 +389,7 @@ final class AppModel: ObservableObject {
 
     func saveDocumentAs(_ document: DocumentSession) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = document.fileURL?.lastPathComponent ?? "\(document.displayName).md"
+        panel.nameFieldStringValue = document.fileURL?.lastPathComponent ?? defaultSaveName(for: document)
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [.plainText]
 
@@ -265,18 +398,35 @@ final class AppModel: ObservableObject {
         }
 
         do {
-            try fileSystemService.writeText(document.text, to: url)
-            document.fileURL = url
-            document.displayName = url.lastPathComponent
-            document.source = .local
-            document.isDirty = false
-            refreshDirectory(at: url.deletingLastPathComponent())
+            try persistDocument(document, to: url, updateDocumentLocation: true)
         } catch {
             presentError(error)
         }
     }
 
+    func saveActiveDocument() {
+        guard let document = activeDocument else { return }
+
+        switch document.source {
+        case .local:
+            guard let url = document.fileURL else { return }
+            do {
+                try persistDocument(document, to: url, updateDocumentLocation: false)
+            } catch {
+                presentError(error)
+            }
+        case .scratch, .remote:
+            saveDocumentAs(document)
+        }
+    }
+
+    func saveActiveDocumentAs() {
+        guard let document = activeDocument else { return }
+        saveDocumentAs(document)
+    }
+
     func exportHTML(for document: DocumentSession) {
+        guard document.supportsMarkdownPreview else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(document.displayName.replacingOccurrences(of: ".md", with: "")).html"
         panel.canCreateDirectories = true
@@ -298,6 +448,7 @@ final class AppModel: ObservableObject {
     }
 
     func exportPDF(for document: DocumentSession) {
+        guard document.supportsMarkdownPreview else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(document.displayName.replacingOccurrences(of: ".md", with: "")).pdf"
         panel.canCreateDirectories = true
@@ -318,8 +469,29 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func exportHTMLForActiveDocument() {
+        guard let document = activeDocument else { return }
+        exportHTML(for: document)
+    }
+
+    func exportPDFForActiveDocument() {
+        guard let document = activeDocument else { return }
+        exportPDF(for: document)
+    }
+
     func previewHTML(for document: DocumentSession) -> String {
-        markdownRenderer.html(from: document.text, darkMode: effectiveDarkMode, palette: palette)
+        guard document.supportsMarkdownPreview else { return "" }
+        return document.previewHTML
+    }
+
+    func availableLayoutModes(for document: DocumentSession) -> [DocumentLayoutMode] {
+        document.supportsMarkdownPreview ? DocumentLayoutMode.allCases : [.edit]
+    }
+
+    func normalizeLayoutMode(for document: DocumentSession) {
+        if !document.supportsMarkdownPreview {
+            document.layoutMode = .edit
+        }
     }
 
     func updateCommandText(_ newValue: String) {
@@ -376,6 +548,12 @@ final class AppModel: ObservableObject {
         isSearchPresented = true
     }
 
+    func setActiveDocumentLayoutMode(_ mode: DocumentLayoutMode) {
+        guard let document = activeDocument else { return }
+        guard availableLayoutModes(for: document).contains(mode) else { return }
+        document.layoutMode = mode
+    }
+
     func refreshExplorer() {
         loadRoots()
         guard filesRootNode != nil else { return }
@@ -384,9 +562,9 @@ final class AppModel: ObservableObject {
         refreshDirectory(at: refreshTarget)
     }
 
-    func createMarkdownFileFromSelection() {
+    func createFileFromSelection() {
         guard let directory = selectedDirectoryForCreate else { return }
-        createMarkdownFile(inDirectoryURL: directory)
+        createFile(inDirectoryURL: directory)
     }
 
     func createFolderFromSelection() {
@@ -512,6 +690,9 @@ final class AppModel: ObservableObject {
                 fileURL: nil,
                 displayName: name,
                 text: markdown,
+                previewHTML: initialPreviewHTML(for: markdown, kind: .markdown),
+                kind: .markdown,
+                layoutMode: defaultLayoutMode(for: .markdown),
                 source: .remote(url)
             )
             openDocuments.append(document)
@@ -524,9 +705,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func createMarkdownFile(in node: FileTreeNode) {
+    func createFile(in node: FileTreeNode) {
         let parent = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
-        createMarkdownFile(inDirectoryURL: parent)
+        createFile(inDirectoryURL: parent)
     }
 
     func canRenameOrDelete(_ node: FileTreeNode) -> Bool {
@@ -555,16 +736,11 @@ final class AppModel: ObservableObject {
 
         do {
             let oldURL = node.url
+            cancelAutosaves(matchingPathPrefix: oldURL.standardizedFileURL.path)
             let renamedURL = try fileSystemService.rename(itemAt: oldURL, to: newName)
             replaceFavoritesPathPrefix(from: oldURL, to: renamedURL)
-            if selectedExplorerURL?.standardizedFileURL.path == oldURL.standardizedFileURL.path {
-                selectedExplorerURL = renamedURL
-            }
-            if let openDocument = openDocuments.first(where: { $0.fileURL?.standardizedFileURL.path == oldURL.standardizedFileURL.path }) {
-                openDocument.fileURL = renamedURL
-                openDocument.displayName = renamedURL.lastPathComponent
-                openDocument.isDirty = false
-            }
+            retargetSelectionPath(from: oldURL, to: renamedURL)
+            retargetOpenDocuments(from: oldURL, to: renamedURL)
             refreshDirectory(at: renamedURL.deletingLastPathComponent())
         } catch {
             presentError(error)
@@ -585,14 +761,11 @@ final class AppModel: ObservableObject {
 
         do {
             let deletedPath = node.url.standardizedFileURL.path
+            cancelAutosaves(matchingPathPrefix: deletedPath)
             try fileSystemService.delete(itemAt: node.url)
             removeFavoritesMatchingDeletedPath(deletedPath)
-            if selectedExplorerURL?.standardizedFileURL.path == deletedPath {
-                selectedExplorerURL = node.url.deletingLastPathComponent()
-            }
-            if let openIndex = openDocuments.firstIndex(where: { $0.fileURL?.standardizedFileURL.path == deletedPath }) {
-                close(document: openDocuments[openIndex])
-            }
+            retargetSelectionAfterDeletion(of: node.url)
+            closeOpenDocuments(inDeletedSubtreePath: deletedPath)
             refreshDirectory(at: node.url.deletingLastPathComponent())
         } catch {
             presentError(error)
@@ -601,10 +774,29 @@ final class AppModel: ObservableObject {
 
     func setTheme(_ selected: AppTheme) {
         theme = selected
+        observedSystemDarkMode = selected == .system ? effectiveDarkMode : nil
+        refreshMarkdownPreviews()
     }
 
     func setPalette(_ selected: AppPalette) {
         palette = selected
+        refreshMarkdownPreviews()
+    }
+
+    func renameWorkspace() {
+        guard let name = promptForName(
+            title: "Rename Workspace",
+            message: "Enter a workspace name:",
+            defaultValue: workspaceDisplayName
+        ) else {
+            return
+        }
+        setWorkspaceName(name)
+    }
+
+    func setWorkspaceName(_ name: String?) {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        customWorkspaceName = trimmed.isEmpty ? nil : trimmed
     }
 
     private func loadFavorites() {
@@ -616,6 +808,34 @@ final class AppModel: ObservableObject {
         favoriteFiles = savedFiles
             .map { URL(fileURLWithPath: $0) }
             .filter { isFile(at: $0) }
+    }
+
+    private func reloadPersistedPreferences() {
+        if let rawValue = UserDefaults.standard.string(forKey: Self.themeDefaultsKey),
+           let savedTheme = AppTheme(rawValue: rawValue),
+           savedTheme != theme {
+            theme = savedTheme
+            observedSystemDarkMode = savedTheme == .system ? effectiveDarkMode : nil
+            refreshMarkdownPreviews()
+        }
+
+        if let rawValue = UserDefaults.standard.string(forKey: Self.paletteDefaultsKey),
+           let savedPalette = AppPalette(rawValue: rawValue),
+           savedPalette != palette {
+            palette = savedPalette
+            refreshMarkdownPreviews()
+        }
+
+        loadFavorites()
+    }
+
+    func handleResolvedDarkModeChange(_ darkMode: Bool) {
+        guard theme == .system else { return }
+        guard observedSystemDarkMode != darkMode else { return }
+
+        observedSystemDarkMode = darkMode
+        objectWillChange.send()
+        refreshMarkdownPreviews()
     }
 
     private func persistFavorites() {
@@ -708,35 +928,15 @@ final class AppModel: ObservableObject {
     }
 
     func showKeyboardShortcutsHelp() {
-        let lines = [
-            "Command+P  Quick Open",
-            "Command+N  New Markdown File",
-            "Command+Shift+N  New Folder",
-            "Command+Option+F  Toggle Folder Favorite",
-            "Command+Shift+R  Reveal in Finder",
-            "Command+Shift+C  Copy Path"
-        ]
-        presentInfoAlert(title: "Keyboard Shortcuts", message: lines.joined(separator: "\n"))
+        presentInfoAlert(title: "Keyboard Shortcuts", message: keyboardShortcutHelpLines.joined(separator: "\n"))
+    }
+
+    func showGettingStartedHelp() {
+        presentInfoAlert(title: "Getting Started", message: gettingStartedHelpLines.joined(separator: "\n"))
     }
 
     func showMarkdownSyntaxHelp() {
-        let lines = [
-            "# Heading 1",
-            "## Heading 2",
-            "",
-            "- Bullet item",
-            "1. Numbered item",
-            "",
-            "**bold**  *italic*  `code`",
-            "[Link](https://example.com)",
-            "![Image](https://example.com/image.png)",
-            "",
-            "> Blockquote",
-            "```swift",
-            "print(\"hello\")",
-            "```"
-        ]
-        presentInfoAlert(title: "Markdown Quick Reference", message: lines.joined(separator: "\n"))
+        presentInfoAlert(title: "Markdown Quick Reference", message: markdownQuickReferenceLines.joined(separator: "\n"))
     }
 
     func openProjectReadme() {
@@ -814,11 +1014,11 @@ final class AppModel: ObservableObject {
         return display
     }
 
-    private func createMarkdownFile(inDirectoryURL directory: URL) {
+    private func createFile(inDirectoryURL directory: URL) {
         guard let name = promptForName(
-            title: "New Markdown File",
+            title: "New File",
             message: "Enter a file name:",
-            defaultValue: "notes.md"
+            defaultValue: "untitled.txt"
         ) else {
             return
         }
@@ -829,6 +1029,73 @@ final class AppModel: ObservableObject {
             openFile(at: createdURL)
         } catch {
             presentError(error)
+        }
+    }
+
+    private func defaultLayoutMode(for kind: DocumentKind) -> DocumentLayoutMode {
+        kind.supportsMarkdownPreview ? .split : .edit
+    }
+
+    private func initialPreviewHTML(for text: String, kind: DocumentKind) -> String {
+        guard kind.supportsMarkdownPreview else { return "" }
+        return markdownRenderer.html(from: text, darkMode: effectiveDarkMode, palette: palette)
+    }
+
+    private func defaultSaveName(for document: DocumentSession) -> String {
+        if document.displayName.contains(".") {
+            return document.displayName
+        }
+        switch document.kind {
+        case .markdown:
+            return "\(document.displayName).md"
+        case .code(let language):
+            switch language {
+            case .swift:
+                return "\(document.displayName).swift"
+            case .cpp:
+                return "\(document.displayName).cpp"
+            case .javascript:
+                return "\(document.displayName).js"
+            case .typescript:
+                return "\(document.displayName).ts"
+            case .json:
+                return "\(document.displayName).json"
+            case .yaml:
+                return "\(document.displayName).yml"
+            case .html:
+                return "\(document.displayName).html"
+            case .css:
+                return "\(document.displayName).css"
+            case .shell:
+                return "\(document.displayName).sh"
+            case .python:
+                return "\(document.displayName).py"
+            }
+        case .plainText:
+            return "\(document.displayName).txt"
+        }
+    }
+
+    private func persistDocument(_ document: DocumentSession, to url: URL, updateDocumentLocation: Bool) throws {
+        cancelAutosave(for: document)
+        try fileSystemService.writeText(document.text, to: url)
+
+        if updateDocumentLocation {
+            document.fileURL = url
+            document.displayName = url.lastPathComponent
+            document.source = .local
+        }
+
+        document.isDirty = false
+        refreshDocumentMetadata(for: document)
+        if document.supportsMarkdownPreview {
+            schedulePreviewRefresh(for: document, immediate: true)
+        } else {
+            document.previewHTML = ""
+        }
+
+        if updateDocumentLocation {
+            refreshDirectory(at: url.deletingLastPathComponent())
         }
     }
 
@@ -897,6 +1164,137 @@ final class AppModel: ObservableObject {
 
         let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+
+    func refreshDocumentMetadata(for document: DocumentSession) {
+        document.kind = documentKindService.classify(url: document.fileURL, fallbackName: document.displayName)
+        if !document.supportsMarkdownPreview {
+            normalizeLayoutMode(for: document)
+            document.previewHTML = ""
+        }
+    }
+
+    private func cancelAutosave(for document: DocumentSession) {
+        autosaveTasks[document.id]?.cancel()
+        autosaveTasks[document.id] = nil
+    }
+
+    private func cancelAutosaves(matchingPathPrefix path: String) {
+        for document in openDocuments where pathMatchesOrContains(document.fileURL, prefix: path) {
+            cancelAutosave(for: document)
+        }
+    }
+
+    private func cancelPreviewRefresh(for document: DocumentSession) {
+        previewTasks[document.id]?.cancel()
+        previewTasks[document.id] = nil
+    }
+
+    private func schedulePreviewRefresh(for document: DocumentSession, immediate: Bool = false) {
+        guard document.supportsMarkdownPreview else {
+            document.previewHTML = ""
+            return
+        }
+
+        cancelPreviewRefresh(for: document)
+        let documentID = document.id
+        let snapshot = document.text
+        let darkMode = effectiveDarkMode
+        let palette = palette
+        previewTasks[documentID] = Task { [weak self, weak document] in
+            if !immediate {
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            guard let self, let document, !Task.isCancelled else { return }
+            let html = await Task.detached(priority: .userInitiated) {
+                MarkdownRenderService().html(from: snapshot, darkMode: darkMode, palette: palette)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard document.text == snapshot else { return }
+            document.previewHTML = html
+            self.previewTasks[documentID] = nil
+        }
+    }
+
+    private func refreshMarkdownPreviews() {
+        for document in openDocuments where document.supportsMarkdownPreview {
+            schedulePreviewRefresh(for: document, immediate: true)
+        }
+    }
+
+    private func retargetSelectionPath(from oldURL: URL, to newURL: URL) {
+        guard let currentSelection = selectedExplorerURL,
+              pathMatchesOrContains(currentSelection, prefix: oldURL.standardizedFileURL.path) else {
+            return
+        }
+        selectedExplorerURL = replacingPathPrefix(in: currentSelection, from: oldURL, to: newURL)
+    }
+
+    private func retargetSelectionAfterDeletion(of url: URL) {
+        guard let currentSelection = selectedExplorerURL,
+              pathMatchesOrContains(currentSelection, prefix: url.standardizedFileURL.path) else {
+            return
+        }
+        selectedExplorerURL = url.deletingLastPathComponent()
+    }
+
+    func retargetOpenDocuments(from oldURL: URL, to newURL: URL) {
+        let oldPath = oldURL.standardizedFileURL.path
+        for document in openDocuments {
+            guard let currentURL = document.fileURL,
+                  pathMatchesOrContains(currentURL, prefix: oldPath) else {
+                continue
+            }
+
+            let wasDirty = document.isDirty
+            document.fileURL = replacingPathPrefix(in: currentURL, from: oldURL, to: newURL)
+            document.displayName = document.fileURL?.lastPathComponent ?? document.displayName
+            refreshDocumentMetadata(for: document)
+
+            if wasDirty, case .local = document.source {
+                scheduleAutosaveAfterPathChange(for: document)
+            } else {
+                document.isDirty = false
+            }
+        }
+    }
+
+    func closeOpenDocuments(inDeletedSubtreePath deletedPath: String) {
+        let toClose = openDocuments.filter { document in
+            pathMatchesOrContains(document.fileURL, prefix: deletedPath)
+        }
+        for document in toClose {
+            close(document: document)
+        }
+    }
+
+    private func scheduleAutosaveAfterPathChange(for document: DocumentSession) {
+        guard case .local = document.source else { return }
+        cancelAutosave(for: document)
+        autosaveTasks[document.id] = Task { [weak self, weak document] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self, let document, !Task.isCancelled else { return }
+            guard case .local = document.source, let url = document.fileURL else { return }
+            do {
+                try self.fileSystemService.writeText(document.text, to: url)
+                document.isDirty = false
+            } catch {
+                self.presentError(error)
+            }
+        }
+    }
+
+    private func pathMatchesOrContains(_ url: URL?, prefix: String) -> Bool {
+        guard let path = url?.standardizedFileURL.path else { return false }
+        return path == prefix || path.hasPrefix("\(prefix)/")
+    }
+
+    private func replacingPathPrefix(in url: URL, from oldURL: URL, to newURL: URL) -> URL {
+        let oldPath = oldURL.standardizedFileURL.path
+        let newPath = newURL.standardizedFileURL.path
+        let currentPath = url.standardizedFileURL.path
+        let replaced = currentPath.replacingOccurrences(of: oldPath, with: newPath, options: [.anchored])
+        return URL(fileURLWithPath: replaced)
     }
 
     private func presentError(_ error: Error) {

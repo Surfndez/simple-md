@@ -1,14 +1,22 @@
 import Foundation
 
 struct QuickOpenService {
+    private let kindService = DocumentKindService()
+
     func search(query: String, limit: Int = 30) async -> [QuickOpenResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            let service = QuickOpenService()
+            return service.performSearch(query: trimmed, limit: limit)
+        }.value
+    }
 
-        if let spotlightResults = runSpotlightSearch(query: trimmed, limit: limit), !spotlightResults.isEmpty {
+    private func performSearch(query: String, limit: Int) -> [QuickOpenResult] {
+        if let spotlightResults = runSpotlightSearch(query: query, limit: limit), !spotlightResults.isEmpty {
             return spotlightResults
         }
-        return runFallbackSearch(query: trimmed, limit: limit)
+        return runFallbackSearch(query: query, limit: limit)
     }
 
     private func runSpotlightSearch(query: String, limit: Int) -> [QuickOpenResult]? {
@@ -44,7 +52,7 @@ struct QuickOpenService {
     private func spotlightPredicate(for query: String) -> String {
         let escaped = query.replacingOccurrences(of: "\"", with: "\\\"")
         return """
-        (kMDItemFSName == "*\(escaped)*"cd || kMDItemPath == "*\(escaped)*"cd) && (kMDItemFSName == "*.md"cd || kMDItemFSName == "*.markdown"cd || kMDItemContentTypeTree == "net.daringfireball.markdown")
+        (kMDItemFSName == "*\(escaped)*"cd || kMDItemPath == "*\(escaped)*"cd) && (\(kindService.quickOpenSpotlightFilter()))
         """
     }
 
@@ -64,8 +72,7 @@ struct QuickOpenService {
             if results.count >= limit {
                 break
             }
-            let ext = element.pathExtension.lowercased()
-            guard ext == "md" || ext == "markdown" else {
+            guard kindService.supportsQuickOpen(element) else {
                 continue
             }
             let path = element.path.lowercased()

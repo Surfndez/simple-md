@@ -167,15 +167,21 @@ struct MarkdownRenderService {
         buffer.removeAll()
     }
 
-    private func flushCodeBlock(_ output: inout [String], lines: [String], language: String?) {
-        let langClass: String
-        if let language, !language.isEmpty {
-            langClass = " class=\"language-\(escapeAttribute(language))\""
-        } else {
-            langClass = ""
-        }
-        let content = escapeHTML(lines.joined(separator: "\n"))
-        output.append("<pre><code\(langClass)>\(content)</code></pre>")
+    private func flushCodeBlock(
+        _ output: inout [String],
+        lines: [String],
+        language: String?
+    ) {
+        let rawLanguage = language?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let languageClass = rawLanguage.flatMap { language in
+            guard !language.isEmpty else { return nil }
+            return " language-\(escapeAttribute(language))"
+        } ?? ""
+        let content = lines.joined(separator: "\n")
+
+        output.append(
+            "<pre class=\"code-block\"><code class=\"code-block__content\(languageClass)\">\(escapeHTML(content))</code></pre>"
+        )
     }
 
     private func closeList(_ output: inout [String], mode: inout ListMode) {
@@ -341,7 +347,7 @@ struct MarkdownRenderService {
                 continue
             }
             let token = "%%CODETOKEN\(counter)%%"
-            let html = "<code>\(String(mutable[codeRange]))</code>"
+            let html = "<code class=\"inline-code\">\(String(mutable[codeRange]))</code>"
             tokens[token] = html
             mutable.replaceSubrange(fullRange, with: token)
             counter += 1
@@ -548,23 +554,47 @@ struct MarkdownRenderService {
           max-width: 980px;
           margin: 0 auto;
           background: \(panel);
+          color: \(text);
           backdrop-filter: blur(16px);
           border: 1px solid \(border);
           border-radius: 16px;
           padding: 28px;
           box-sizing: border-box;
         }
+        article p,
+        article li,
+        article blockquote,
+        article h1,
+        article h2,
+        article h3,
+        article h4,
+        article h5,
+        article h6,
+        article th,
+        article td {
+          color: \(text);
+          -webkit-text-fill-color: \(text);
+        }
         pre, code {
           font-family: "SF Mono", ui-monospace, Menlo, monospace;
         }
-        pre {
+        pre.code-block {
           background: \(code);
+          border: 1px solid \(border);
           border-radius: 10px;
           padding: 12px;
           overflow-x: auto;
         }
-        code {
+        pre.code-block code {
+          display: block;
+          background: transparent;
+          color: inherit;
+          padding: 0;
+          border-radius: 0;
+        }
+        code.inline-code {
           background: \(code);
+          color: \(text);
           border-radius: 6px;
           padding: 1px 5px;
         }

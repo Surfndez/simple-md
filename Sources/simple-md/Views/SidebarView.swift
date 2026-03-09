@@ -95,6 +95,7 @@ struct SidebarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 12, alignment: .leading)
                     Image(systemName: systemImage)
                         .font(.system(size: 11, weight: .medium))
                     Text(title)
@@ -102,7 +103,6 @@ struct SidebarView: View {
                     Spacer()
                 }
                 .foregroundStyle(tokens.editorText.opacity(0.8))
-                .padding(.horizontal, 6)
                 .padding(.vertical, 4)
             }
             .buttonStyle(.plain)
@@ -388,8 +388,8 @@ private struct FileTreeRow: View {
                         model.select(node: node)
                     }
                 }
-                Button("New Markdown File") {
-                    model.createMarkdownFile(in: node)
+                Button("New File") {
+                    model.createFile(in: node)
                 }
                 Button("New Folder") {
                     model.createFolder(in: node)

@@ -12,6 +12,7 @@ APP_NAME="SimpleMD"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 EXECUTABLE_NAME="simple-md"
 RELEASE_BINARY="$ROOT_DIR/.build/release/$EXECUTABLE_NAME"
+RELEASE_DIR="$(cd "$(dirname "$RELEASE_BINARY")" && pwd -P)"
 
 mkdir -p "$BUILD_DIR" "$ASSETS_DIR"
 
@@ -52,6 +53,9 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$RELEASE_BINARY" "$APP_BUNDLE/Contents/MacOS/$EXECUTABLE_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$EXECUTABLE_NAME"
 cp "$ICON_FILE" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+
+echo "Copying SwiftPM resource bundles..."
+find "$RELEASE_DIR" -maxdepth 1 -type d -name '*.bundle' -exec cp -R {} "$APP_BUNDLE/Contents/Resources/" \;
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

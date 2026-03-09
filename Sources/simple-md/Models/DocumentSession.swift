@@ -6,6 +6,8 @@ final class DocumentSession: ObservableObject, Identifiable {
     @Published var fileURL: URL?
     @Published var displayName: String
     @Published var text: String
+    @Published var previewHTML: String
+    @Published var kind: DocumentKind
     @Published var layoutMode: DocumentLayoutMode
     @Published var isDirty: Bool
     @Published var source: DocumentSource
@@ -14,13 +16,17 @@ final class DocumentSession: ObservableObject, Identifiable {
         fileURL: URL?,
         displayName: String,
         text: String,
-        layoutMode: DocumentLayoutMode = .split,
+        previewHTML: String = "",
+        kind: DocumentKind,
+        layoutMode: DocumentLayoutMode = .edit,
         isDirty: Bool = false,
         source: DocumentSource
     ) {
         self.fileURL = fileURL
         self.displayName = displayName
         self.text = text
+        self.previewHTML = previewHTML
+        self.kind = kind
         self.layoutMode = layoutMode
         self.isDirty = isDirty
         self.source = source
@@ -35,5 +41,9 @@ final class DocumentSession: ObservableObject, Identifiable {
 
     var isScratch: Bool {
         source == .scratch
+    }
+
+    var supportsMarkdownPreview: Bool {
+        kind.supportsMarkdownPreview
     }
 }

@@ -41,4 +41,44 @@ final class MarkdownRenderServiceTests: XCTestCase {
         XCTAssertTrue(light.contains("#F6F8FA"))
         XCTAssertTrue(light.contains("#0969DA"))
     }
+
+    func testDarkModeAppliesExplicitPreviewTextColorRules() {
+        let service = MarkdownRenderService()
+        let html = service.html(from: "# Title\n\nBody", darkMode: true, palette: .default)
+
+        XCTAssertTrue(html.contains("article h1"))
+        XCTAssertTrue(html.contains("-webkit-text-fill-color: #E6EBEF"))
+        XCTAssertTrue(html.contains("article {"))
+        XCTAssertTrue(html.contains("background: rgba(255,255,255,0.06);"))
+        XCTAssertTrue(html.contains("color: #E6EBEF;"))
+    }
+
+    func testFencedCodeBlocksRenderPlainEscapedCodeInsideThemedContainer() {
+        let service = MarkdownRenderService()
+        let html = service.html(
+            from: """
+            ```swift
+            let message = "hello"
+            print(message)
+            ```
+            """,
+            darkMode: true,
+            palette: .github
+        )
+
+        XCTAssertTrue(html.contains("pre.code-block"))
+        XCTAssertTrue(html.contains("class=\"code-block__content language-swift\""))
+        XCTAssertTrue(html.contains("let message = \"hello\""))
+        XCTAssertFalse(html.contains("<span style=\"color:"))
+        XCTAssertTrue(html.contains("background: #161B22"))
+    }
+
+    func testInlineCodeUsesChipStylingWithoutTokenSpans() {
+        let service = MarkdownRenderService()
+        let html = service.html(from: "Use `let value = 1` inline.", darkMode: false, palette: .one)
+
+        XCTAssertTrue(html.contains("<code class=\"inline-code\">let value = 1</code>"))
+        XCTAssertTrue(html.contains("code.inline-code"))
+        XCTAssertFalse(html.contains("<code class=\"inline-code\"><span"))
+    }
 }

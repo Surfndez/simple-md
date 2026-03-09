@@ -1,13 +1,14 @@
 # Simple MD
 
-Native SwiftUI macOS Markdown viewer/editor with:
+Native SwiftUI macOS text/code editor with Markdown preview:
 
 - Collapsible filesystem sidebar (create/rename/delete/new folder/new file)
 - Tabbed multi-document workflow
-- Per-tab Edit / Preview / Split layouts
+- Plain native editing for Markdown, Swift, JavaScript/TypeScript, JSON, YAML, HTML, CSS, shell, Python, and plain text
+- Per-tab Edit / Preview / Split layouts for Markdown, edit-first workflow for other text/code files
 - Top search bar for quick-open and remote Markdown URL ingest
 - Autosave for local files
-- Export to HTML and PDF
+- Markdown export to HTML and PDF
 - System/Light/Dark appearance plus 10 adaptive palettes:
   `Default`, `Calm`, `VS Code Classic`, `GitHub`, `One`, `Solarized`, `Nord`,
   `Dracula`, `Monokai`, `Catppuccin`
@@ -45,6 +46,8 @@ Outputs:
 
 ## Release Notes (v1 pre-GitHub polish)
 
+- Repositioned the app as a lightweight native code/text editor with Markdown preview.
+- Simplified the editing experience by relying on themes instead of syntax highlighting.
 - Added VS Code-inspired theme pack across app chrome and markdown preview/export.
 - Added favorite file workflow alongside folder favorites.
 - Added Help menu utilities for discoverability.

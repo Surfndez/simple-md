@@ -10,9 +10,11 @@ let package = Package(
     products: [
         .executable(name: "simple-md", targets: ["simple-md"])
     ],
+    dependencies: [],
     targets: [
         .executableTarget(
-            name: "simple-md"
+            name: "simple-md",
+            dependencies: []
         ),
         .testTarget(
             name: "simple-mdTests",

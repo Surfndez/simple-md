@@ -96,4 +96,209 @@ final class AppModelThemePersistenceTests: XCTestCase {
         ]
         XCTAssertEqual(all, expected)
     }
+
+    func testSystemAppearanceChangeRefreshesMarkdownPreview() async throws {
+        let model = AppModel()
+        let document = DocumentSession(
+            fileURL: nil,
+            displayName: "README.md",
+            text: """
+            ```swift
+            print("hi")
+            ```
+            """,
+            kind: .markdown,
+            layoutMode: .split,
+            source: .scratch
+        )
+        model.openDocuments = [document]
+        model.setTheme(.system)
+
+        try await Task.sleep(for: .milliseconds(250))
+        let initialPreview = document.previewHTML
+
+        model.handleResolvedDarkModeChange(!model.effectiveDarkMode)
+        try await Task.sleep(for: .milliseconds(250))
+        let refreshedPreview = document.previewHTML
+
+        XCTAssertFalse(initialPreview.isEmpty)
+        XCTAssertFalse(refreshedPreview.isEmpty)
+        XCTAssertNotEqual(initialPreview, refreshedPreview)
+    }
+
+    func testNonMarkdownDocumentsOnlyExposeEditMode() {
+        let model = AppModel()
+        let document = DocumentSession(
+            fileURL: URL(fileURLWithPath: "/tmp/main.swift"),
+            displayName: "main.swift",
+            text: "print(\"hi\")",
+            kind: .code(.swift),
+            layoutMode: .split,
+            source: .local
+        )
+
+        XCTAssertEqual(model.availableLayoutModes(for: document), [.edit])
+
+        model.normalizeLayoutMode(for: document)
+        XCTAssertEqual(document.layoutMode, .edit)
+    }
+
+    func testAutosaveUsesLatestFileURLAfterPathChange() async throws {
+        let model = AppModel()
+        let tempDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let oldURL = tempDirectory.appendingPathComponent("draft.txt")
+        let newURL = tempDirectory.appendingPathComponent("renamed.txt")
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        try "".write(to: oldURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: tempDirectory) }
+
+        let document = DocumentSession(
+            fileURL: oldURL,
+            displayName: "draft.txt",
+            text: "updated text",
+            kind: .plainText,
+            source: .local
+        )
+        model.openDocuments = [document]
+
+        model.documentTextDidChange(document)
+        document.fileURL = newURL
+
+        try await Task.sleep(for: .milliseconds(700))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldURL.path) && (try? String(contentsOf: oldURL)) == "updated text")
+        XCTAssertEqual(try String(contentsOf: newURL), "updated text")
+    }
+
+    func testRetargetOpenDocumentsUpdatesDescendantsAndKind() {
+        let model = AppModel()
+        let oldRoot = URL(fileURLWithPath: "/tmp/project/docs", isDirectory: true)
+        let newRoot = URL(fileURLWithPath: "/tmp/project/archive", isDirectory: true)
+        let child = DocumentSession(
+            fileURL: oldRoot.appendingPathComponent("notes.md"),
+            displayName: "notes.md",
+            text: "# hello",
+            previewHTML: "<p>cached</p>",
+            kind: .markdown,
+            layoutMode: .split,
+            source: .local
+        )
+        let sibling = DocumentSession(
+            fileURL: URL(fileURLWithPath: "/tmp/project/other/main.swift"),
+            displayName: "main.swift",
+            text: "print(\"hi\")",
+            kind: .code(.swift),
+            source: .local
+        )
+        model.openDocuments = [child, sibling]
+
+        model.retargetOpenDocuments(from: oldRoot, to: newRoot)
+
+        XCTAssertEqual(child.fileURL?.path, "/tmp/project/archive/notes.md")
+        XCTAssertEqual(child.displayName, "notes.md")
+        XCTAssertEqual(child.kind, .markdown)
+        XCTAssertEqual(sibling.fileURL?.path, "/tmp/project/other/main.swift")
+    }
+
+    func testRetargetOpenDocumentsNormalizesKindAcrossExtensionChange() {
+        let model = AppModel()
+        let oldURL = URL(fileURLWithPath: "/tmp/notes.md")
+        let newURL = URL(fileURLWithPath: "/tmp/notes.py")
+        let document = DocumentSession(
+            fileURL: oldURL,
+            displayName: "notes.md",
+            text: "# hello",
+            previewHTML: "<p>cached</p>",
+            kind: .markdown,
+            layoutMode: .split,
+            source: .local
+        )
+        model.openDocuments = [document]
+
+        model.retargetOpenDocuments(from: oldURL, to: newURL)
+
+        XCTAssertEqual(document.kind, .code(.python))
+        XCTAssertEqual(document.layoutMode, .edit)
+        XCTAssertEqual(document.previewHTML, "")
+    }
+
+    func testCloseOpenDocumentsInDeletedSubtreeClosesDescendants() {
+        let model = AppModel()
+        let inside = DocumentSession(
+            fileURL: URL(fileURLWithPath: "/tmp/project/docs/readme.md"),
+            displayName: "readme.md",
+            text: "# hi",
+            kind: .markdown,
+            source: .local
+        )
+        let outside = DocumentSession(
+            fileURL: URL(fileURLWithPath: "/tmp/project/src/main.swift"),
+            displayName: "main.swift",
+            text: "print(\"hi\")",
+            kind: .code(.swift),
+            source: .local
+        )
+        model.openDocuments = [inside, outside]
+        model.activeDocumentID = inside.id
+
+        model.closeOpenDocuments(inDeletedSubtreePath: "/tmp/project/docs")
+
+        XCTAssertEqual(model.openDocuments.map(\.displayName), ["main.swift"])
+        XCTAssertEqual(model.activeDocumentID, outside.id)
+    }
+
+    func testSaveActiveDocumentWritesLocalDocumentImmediately() throws {
+        let model = AppModel()
+        let tempDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fileURL = tempDirectory.appendingPathComponent("draft.py")
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        try "print('old')".write(to: fileURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: tempDirectory) }
+
+        let document = DocumentSession(
+            fileURL: fileURL,
+            displayName: "draft.py",
+            text: "print('new')",
+            kind: .code(.python),
+            source: .local
+        )
+        document.isDirty = true
+        model.openDocuments = [document]
+        model.activeDocumentID = document.id
+
+        model.saveActiveDocument()
+
+        XCTAssertEqual(try String(contentsOf: fileURL), "print('new')")
+        XCTAssertFalse(document.isDirty)
+    }
+
+    func testSetActiveDocumentLayoutModeIgnoresUnsupportedPreviewModes() {
+        let model = AppModel()
+        let document = DocumentSession(
+            fileURL: URL(fileURLWithPath: "/tmp/main.swift"),
+            displayName: "main.swift",
+            text: "print(\"hi\")",
+            kind: .code(.swift),
+            layoutMode: .edit,
+            source: .local
+        )
+        model.openDocuments = [document]
+        model.activeDocumentID = document.id
+
+        model.setActiveDocumentLayoutMode(.preview)
+
+        XCTAssertEqual(document.layoutMode, .edit)
+    }
+
+    func testWorkspaceDisplayNameCanBeCustomized() {
+        let model = AppModel()
+
+        XCTAssertTrue(model.workspaceDisplayName.hasPrefix("Workspace "))
+
+        model.setWorkspaceName("Client Notes")
+        XCTAssertEqual(model.workspaceDisplayName, "Client Notes")
+
+        model.setWorkspaceName("   ")
+        XCTAssertTrue(model.workspaceDisplayName.hasPrefix("Workspace "))
+    }
 }

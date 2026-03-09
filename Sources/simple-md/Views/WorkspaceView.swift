@@ -10,7 +10,7 @@ struct WorkspaceView: View {
                 ContentUnavailableView(
                     "No Document Open",
                     systemImage: "doc.text.magnifyingglass",
-                    description: Text("Open a Markdown file from the sidebar, search bar, or paste a .md URL.")
+                    description: Text("Open a text file from the sidebar or search bar, or paste a Markdown URL.")
                 )
             } else {
                 VStack(spacing: 0) {
@@ -89,16 +89,24 @@ private struct DocumentWorkspace: View {
 
     private var actionBar: some View {
         HStack(spacing: 12) {
-            Picker("Mode", selection: $document.layoutMode) {
-                ForEach(DocumentLayoutMode.allCases) { mode in
-                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+            if document.supportsMarkdownPreview {
+                Picker("Mode", selection: $document.layoutMode) {
+                    ForEach(model.availableLayoutModes(for: document)) { mode in
+                        Label(mode.title, systemImage: mode.symbol).tag(mode)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .frame(width: 320)
+            } else {
+                Label("Code Editor", systemImage: "chevron.left.forwardslash.chevron.right")
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(tokens.inactiveTabFill, in: Capsule())
             }
-            .pickerStyle(.segmented)
-            .frame(width: 320)
 
             if document.isRemote {
-                Label("Remote", systemImage: "icloud.and.arrow.down")
+                Label("Remote Markdown", systemImage: "icloud.and.arrow.down")
                     .font(.caption)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
@@ -113,33 +121,35 @@ private struct DocumentWorkspace: View {
                 }
             }
 
-            Menu {
-                Button("Export HTML…") {
-                    model.exportHTML(for: document)
+            if document.supportsMarkdownPreview {
+                Menu {
+                    Button("Export HTML…") {
+                        model.exportHTML(for: document)
+                    }
+                    Button("Export PDF…") {
+                        model.exportPDF(for: document)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Export")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(tokens.editorText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(tokens.inactiveTabFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(tokens.editorText.opacity(0.18), lineWidth: 1)
+                    )
                 }
-                Button("Export PDF…") {
-                    model.exportPDF(for: document)
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Export")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(tokens.editorText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(tokens.inactiveTabFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(tokens.editorText.opacity(0.18), lineWidth: 1)
-                )
+                .menuStyle(.borderlessButton)
             }
-            .menuStyle(.borderlessButton)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -152,28 +162,42 @@ private struct DocumentWorkspace: View {
         case .edit:
             editorPane
         case .preview:
-            previewPane
-        case .split:
-            HSplitView {
-                editorPane
+            if document.supportsMarkdownPreview {
                 previewPane
+            } else {
+                editorPane
+            }
+        case .split:
+            if document.supportsMarkdownPreview {
+                HSplitView {
+                    editorPane
+                    previewPane
+                }
+            } else {
+                editorPane
             }
         }
     }
 
     private var editorPane: some View {
-        TextEditor(text: Binding(
-            get: { document.text },
-            set: { newValue in
+        CodeEditorView(
+            text: Binding(
+                get: { document.text },
+                set: { newValue in
+                    document.text = newValue
+                    model.documentTextDidChange(document)
+                }
+            ),
+            kind: document.kind,
+            tokens: tokens,
+            darkMode: model.effectiveDarkMode,
+            palette: model.palette,
+            onChange: { newValue in
                 document.text = newValue
                 model.documentTextDidChange(document)
             }
-        ))
-        .scrollContentBackground(.hidden)
-        .foregroundColor(tokens.editorText)
+        )
         .background(tokens.editorBackground)
-        .font(.system(.body, design: .monospaced))
-        .padding(8)
     }
 
     private var previewPane: some View {
