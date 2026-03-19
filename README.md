@@ -1,55 +1,99 @@
 # Simple MD
 
-Native SwiftUI macOS text/code editor with Markdown preview:
+Native macOS editor for Markdown, notes, and lightweight code editing with a fast built-in preview.
 
-- Collapsible filesystem sidebar (create/rename/delete/new folder/new file)
-- Tabbed multi-document workflow
-- Plain native editing for Markdown, Swift, JavaScript/TypeScript, JSON, YAML, HTML, CSS, shell, Python, and plain text
-- Per-tab Edit / Preview / Split layouts for Markdown, edit-first workflow for other text/code files
-- Top search bar for quick-open and remote Markdown URL ingest
+Simple MD keeps the workflow straightforward: open a folder, edit text, preview Markdown, and export when you need to share.
+
+## Gallery
+
+<p align="center">
+  <img src="media/screen1.png" alt="Simple MD main editor view" width="48%" />
+  <img src="media/screen2.png" alt="Simple MD markdown preview and editor layout" width="48%" />
+</p>
+<p align="center">
+  <img src="media/screen3.png" alt="Simple MD sidebar and multi-document workflow" width="48%" />
+  <img src="media/screen4.png" alt="Simple MD settings and theme options" width="48%" />
+</p>
+
+## Download And Run
+
+1. Download `Build/SimpleMD-macOS.zip`.
+2. Unzip it.
+3. Open `SimpleMD.app`.
+
+No setup, package manager, or terminal steps are required for normal use.
+
+## Why Simple MD
+
+- Native SwiftUI macOS app with a clean, lightweight feel
+- Markdown edit, preview, and split view modes
+- Multi-document tabs for working across notes and files
+- Built-in file explorer with create, rename, delete, and folder actions
+- Quick Open for fast file switching
+- Remote Markdown URL ingest from the top search bar
 - Autosave for local files
-- Markdown export to HTML and PDF
-- System/Light/Dark appearance plus 10 adaptive palettes:
-  `Default`, `Calm`, `VS Code Classic`, `GitHub`, `One`, `Solarized`, `Nord`,
-  `Dracula`, `Monokai`, `Catppuccin`
-- Sidebar sections for Favorites / Locations / Files
-- Favorite folders and favorite files for quick access
-- Finder-style breadcrumb path bar at the bottom of the sidebar for fast folder jumps
-- Native Settings window with Explorer favorites management
-- Explorer command menu shortcuts (Quick Open, Reveal in Finder, Copy Path, Favorite toggles)
-- Help menu with keyboard shortcuts, markdown reference, README open, and markdown guide link
-- Preview links open in the default browser
+- HTML and PDF export for Markdown documents
+- Light, dark, system, and multiple built-in visual themes
 
-## Run
+## Good Fit For
+
+- Writing Markdown docs and notes
+- Reviewing README files and documentation locally
+- Editing plain text and lightweight code files without a heavy IDE
+- Working inside project folders with quick navigation and preview
+
+## Supported Files
+
+Simple MD is designed first for Markdown, and also handles common text and code files including:
+
+- Markdown
+- Swift
+- JavaScript / TypeScript
+- JSON
+- YAML
+- HTML
+- CSS
+- Shell scripts
+- Python
+- Plain text
+
+## Core Workflow
+
+- Open a folder and browse files from the sidebar
+- Favorite folders and files you return to often
+- Switch between open documents with tabs
+- Use Edit, Preview, or Split layout for Markdown
+- Export Markdown to HTML or PDF when needed
+
+## Themes And Appearance
+
+Simple MD supports system, light, and dark appearance modes plus built-in palettes:
+
+`Default`, `Calm`, `VS Code Classic`, `GitHub`, `One`, `Solarized`, `Nord`, `Dracula`, `Monokai`, `Catppuccin`
+
+## For Developers
+
+Run locally:
 
 ```bash
 swift run
 ```
 
-## Test
+Run tests:
 
 ```bash
 swift test
 ```
 
-## Export .app
+Export the app bundle:
 
 ```bash
 chmod +x scripts/export-app.sh
 ./scripts/export-app.sh
 ```
 
-Outputs:
+Build artifacts:
 
 - `Build/SimpleMD.app`
 - `Build/SimpleMD-macOS.zip`
-- `Assets/AppIcon.icns` (generated from `Assets/AppIcon.svg`)
-
-## Release Notes (v1 pre-GitHub polish)
-
-- Repositioned the app as a lightweight native code/text editor with Markdown preview.
-- Simplified the editing experience by relying on themes instead of syntax highlighting.
-- Added VS Code-inspired theme pack across app chrome and markdown preview/export.
-- Added favorite file workflow alongside folder favorites.
-- Added Help menu utilities for discoverability.
-- Refined sidebar information architecture by moving the path bar to the bottom.
+- `Assets/AppIcon.icns` generated from `Assets/AppIcon.svg`
